@@ -7,8 +7,14 @@ import { defaultAccounts, defaultCategories } from './models.js';
 
 export const SCHEMA_VERSION = 1;
 
+/** 物理 store。rollbacks 是本地安全网，不进快照（State 只含前 5 个） */
 export const STORES = Object.freeze([
-  'accounts', 'categories', 'transactions', 'recurringRules', 'meta'
+  'accounts', 'categories', 'transactions', 'recurringRules', 'meta', 'rollbacks'
+]);
+
+/** 快照 / replaceAll 只覆盖这 4 个业务集合，绝不动 rollbacks */
+export const BUSINESS_STORES = Object.freeze([
+  'accounts', 'categories', 'transactions', 'recurringRules'
 ]);
 
 /** IndexedDbAdapter 建库时使用的索引（Web 壳首版查询用 index + 内存过滤） */
@@ -16,7 +22,8 @@ export const INDEXES = Object.freeze({
   transactions: ['date', 'accountId', 'categoryId', 'deletedAt'],
   accounts: ['scope'],
   categories: ['type'],
-  recurringRules: ['active']
+  recurringRules: ['active'],
+  rollbacks: ['createdAt']
 });
 
 export const DEFAULT_META = Object.freeze({

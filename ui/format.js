@@ -1,0 +1,77 @@
+/** UI 层格式化与转义工具（纯函数，零依赖） */
+import { formatMinor } from '../core/models.js';
+
+export function esc(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+export const money = (minor) => formatMinor(minor);
+
+/** 带正负号的展示，用于流水列表 */
+export function signedMoney(tx) {
+  const s = money(tx.amountMinor);
+  return tx.type === 'income' ? `+${s}` : `-${s}`;
+}
+
+/** 整数分 → input 里的元字符串（不经过浮点乘法） */
+export function toYuanInput(minor) {
+  const a = Math.abs(minor);
+  const s = `${Math.floor(a / 100)}.${String(a % 100).padStart(2, '0')}`;
+  return minor < 0 ? `-${s}` : s;
+}
+
+export function dateLabel(ymd) {
+  const [, m, d] = String(ymd).split('-').map(Number);
+  const week = ['日', '一', '二', '三', '四', '五', '六'];
+  const dt = new Date(`${ymd}T00:00:00`);
+  return `${m}月${d}日 周${week[dt.getDay()]}`;
+}
+
+export function weekRange(d = new Date()) {
+  const day = (d.getDay() + 6) % 7; // 周一=0
+  const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - day);
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  const f = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  return { from: f(mon), to: f(sun) };
+}
+
+export function yearRange(d = new Date()) {
+  const y = d.getFullYear();
+  return { from: `${y}-01-01`, to: `${y}-12-31` };
+}
+
+/** 按 period 与上/下期偏移取区间 */
+export function periodRange(period, offset = 0, d = new Date()) {
+  if (period === 'month') {
+    const base = new Date(d.getFullYear(), d.getMonth() + offset, 1);
+    const y = base.getFullYear(), m = base.getMonth() + 1;
+    const last = new Date(y, m, 0).getDate();
+    const mm = String(m).padStart(2, '0');
+    return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, '0')}`, label: `${y}年${m}月` };
+  }
+  if (period === 'week') {
+    const shifted = new Date(d.getTime() + offset * 7 * 86400000);
+    const r = weekRange(shifted);
+    return { ...r, label: `${r.from.slice(5)} ~ ${r.to.slice(5)}` };
+  }
+  const y = d.getFullYear() + offset;
+  return { from: `${y}-01-01`, to: `${y}-12-31`, label: `${y}年` };
+}
+
+export const scopeLabel = (s) => (s === 'work' ? '工作' : '个人');
+export const typeLabel = (t) => (t === 'income' ? '收入' : '支出');
+
+export const CYCLE_LABEL = {
+  monthly: '每月', weekly: '每周', intervalDays: '每隔 N 天', yearly: '每年'
+};
+
+export function ruleLabel(rule) {
+  const base = CYCLE_LABEL[rule.cycle] || rule.cycle;
+  if (rule.cycle === 'monthly') return `每月 ${rule.dayOfMonth ?? '—'} 日`;
+  if (rule.cycle === 'weekly') return `每周${['日', '一', '二', '三', '四', '五', '六'][rule.weekday ?? 0]}`;
+  if (rule.cycle === 'intervalDays') return `每隔 ${rule.interval ?? 1} 天`;
+  if (rule.cycle === 'yearly') return `每年 ${rule.monthOfYear ?? '—'}-${rule.dayOfYear ?? '—'}`;
+  return base;
+}
