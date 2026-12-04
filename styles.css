@@ -274,7 +274,8 @@ input[type="checkbox"] { width: auto; min-height: 0; }
 
 .filter-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0, 0, 0, .035); }
 .filter-panel .field-row:first-child { margin-top: 0; }
-.filter-panel .chips { max-height: 120px; overflow-y: auto; }
+/* ★ 全部分类平铺展开：之前 120px 可滚动，新增分类后后面的看不到，像「筛选不了」 */
+.filter-panel .chips { max-height: none; overflow: visible; }
 
 .list-head { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 2px 6px; font-size: 14px; font-weight: 600; }
 .list-head small { color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -309,7 +310,9 @@ input[type="checkbox"] { width: auto; min-height: 0; }
 .backup-status.warn { color: var(--expense); }
 
 /* ---------- 记一笔：一张白卡片 + 一屏到底 ---------- */
-.page[data-scope="form"] { padding: calc(8px + var(--safe-top)) 12px 16px; }
+/* 顶部留足安全区，跨 Tab 切回来时支出/收入分段不会被状态栏顶掉 */
+.page[data-scope="form"] { padding: calc(14px + var(--safe-top)) 12px 16px; }
+.segment.type-switch button { font-size: 13px; padding: 8px 4px; font-variant-numeric: tabular-nums; }
 .add-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -404,7 +407,20 @@ input[type="checkbox"] { width: auto; min-height: 0; }
 .edit-row input[type="text"] { flex: 1 1 100px; min-width: 80px; padding: 7px 9px; min-height: 36px; }
 .edit-row input[type="number"] { flex: 0 1 82px; min-width: 70px; padding: 7px 9px; min-height: 36px; }
 .edit-row select { flex: 0 1 92px; min-width: 82px; padding: 7px 28px 7px 9px; min-height: 36px; background-position: right 8px center; }
-.edit-row select[data-field="emoji"] { flex: 0 1 118px; min-width: 104px; }
+/* ★ 分类图标：普通文本框，点一下用系统 emoji 键盘输入任意 emoji */
+.cat-row .emoji-field {
+  flex: 0 0 52px; width: 52px; min-width: 52px;
+  text-align: center; font-size: 22px; line-height: 1;
+  padding: 4px 2px; min-height: 38px; height: 38px;
+  background-image: none; padding-right: 2px;
+}
+.cat-row input[data-field="name"] { flex: 1 1 100px; }
+.cat-row::after {
+  content: '自动保存';
+  font-size: 10px; color: var(--muted); opacity: 0;
+  transition: opacity .2s; flex: none;
+}
+.cat-row:focus-within::after { opacity: 1; }
 .sub-head { font-size: 12px; color: var(--muted); margin: 12px 0 2px; }
 .rule-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .rule-row > div:first-child { flex: 1; min-width: 0; }

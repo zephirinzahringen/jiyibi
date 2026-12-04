@@ -7,14 +7,14 @@
  * - SW 更新后自动 reload 一次，用户「完全退出重开」即可拿到新版
  */
 import { TABS, renderTab, renderTxList, readFields, parseAmount } from './ui/tabs.js';
-import { money, periodRange, toYuanInput } from './ui/format.js';
+import { money, periodRange, toYuanInput, firstEmoji } from './ui/format.js';
 import { shareOrDownload, pickJsonFile, confirmRestore } from './ui/backup-ui.js';
 import { localDate, toMinor, TX_TYPE } from './core/models.js';
 import { buildSnapshot, serializeSnapshot, toCsv } from './core/backup.js';
 import { END_TYPE } from './core/recurring.js';
 
 /** 🔧 每次改代码发布新版本时把这里 +1，设置页能一眼确认手机上跑的是不是新版 */
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 const isStandalone =
   navigator.standalone === true ||
@@ -40,15 +40,22 @@ const emptyRuleForm = () => ({
 const ui = {
   tab: 'home',
   period: 'month', offset: 0, includeWork: false,
+  statType: 'expense',                 // ★ 统计页支出 / 收入分开
   keyword: '', showFilters: false, filters: emptyFilters(),
   form: emptyForm(), editingId: null,
-  ruleForm: emptyRuleForm()
+  ruleForm: emptyRuleForm(),
+  focusCategoryId: null               // 新增分类后要聚焦的输入框
 };
 
 let repo = null;
 let adapter = null;
 let ctx = {};
 let toastTimer = null;
+let lastPaintedTab = null;
+
+// 分类行自动保存（改完即存，不打断输入、不重绘页面）
+let categorySaveTimer = null;
+let pendingCategoryRow = null;
 
 // ---------- 基础 UI ----------
 function toast(msg) {
@@ -79,7 +86,6 @@ async function registerSW() {
     const hadController = Boolean(navigator.serviceWorker.controller);
     const reg = await navigator.serviceWorker.register(new URL('./sw.js', location.href), { scope: './' });
 
-    // 冷启动主动查更新（绕过浏览器默认的 24h 检查间隔）
     reg.update().catch(() => {});
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing;
@@ -90,13 +96,10 @@ async function registerSW() {
       });
     });
 
-    // 从后台切回也查一次（iOS PWA 常常只是挂起而非冷启动）
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') reg.update().catch(() => {});
     });
 
-    // 新 SW skipWaiting + claim 后会接管页面 → 自动刷新一次拿到新外壳。
-    // 首次安装（原本没有 controller）不刷新，避免新用户第一次打开时闪一下。
     if (hadController) {
       let lastReload = Number(sessionStorage.getItem('jiyibi-sw-reload-at') || 0);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -109,6 +112,33 @@ async function registerSW() {
   } catch (err) {
     console.warn('[记一笔] SW 注册失败', err);
   }
+}
+
+// ---------- 分类行自动保存 ----------
+async function flushCategorySave() {
+  if (!categorySaveTimer && !pendingCategoryRow) return;
+  clearTimeout(categorySaveTimer);
+  categorySaveTimer = null;
+  const row = pendingCategoryRow;
+  pendingCategoryRow = null;
+  if (!row || !row.isConnected || !repo) return;
+  const id = row.dataset.categoryRow;
+  const f = readFields(row);
+  const name = String(f.name || '').trim();
+  const emoji = firstEmoji(f.emoji);
+  const patch = {};
+  if (name) patch.name = name;            // 还没输入就先不写，避免存成半截
+  if (emoji) patch.emoji = emoji;
+  if (!Object.keys(patch).length) return;
+  try { await repo.updateCategory(id, patch); }
+  catch (err) { toast(err?.message || '分类保存失败'); }
+}
+
+function queueCategorySave(row) {
+  if (!repo) return;
+  pendingCategoryRow = row;
+  clearTimeout(categorySaveTimer);
+  categorySaveTimer = setTimeout(() => { flushCategorySave(); }, 260);
 }
 
 // ---------- 数据装配与重绘 ----------
@@ -160,7 +190,8 @@ async function refresh({ listOnly = false } = {}) {
     repo, state, ui,
     txs, deleted,
     summary: ui.tab === 'stats' ? statSummary : homeSummary,
-    noteKeywords: await repo.suggestNoteKeywords(10),
+    // ★ 常用词按当前记账类型计算，支出 / 收入互不串味
+    noteKeywords: await repo.suggestNoteKeywords(ui.form.type, 10),
     rollbacks: await repo.listRollbacks(),
     exportDays: daysSince(meta.lastExportedAt),
     schemaVersion: meta.schemaVersion ?? null,
@@ -204,6 +235,25 @@ function paint() {
   appEl.querySelectorAll('.tabbar button').forEach((b) => {
     b.setAttribute('aria-selected', String(b.dataset.tab === ui.tab));
   });
+
+  // ★ 跨 Tab 切换时把滚动归零：从长页面（设置/统计）切回「记一笔」，
+  // iOS 会保留旧 scrollY，导致顶部的支出/收入分段被顶到可视区外。
+  if (lastPaintedTab !== ui.tab) {
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+    lastPaintedTab = ui.tab;
+  }
+
+  // 新增分类后直接聚焦名称框，不用先删掉预填文字
+  if (ui.focusCategoryId) {
+    const row = page.querySelector(`[data-category-row="${CSS.escape(ui.focusCategoryId)}"]`);
+    const input = row?.querySelector('input[data-field="name"]');
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.select();
+    }
+    ui.focusCategoryId = null;
+  }
 }
 
 /** 任何动作前把页面上的输入收进 ui，避免重绘丢掉用户正在填的内容 */
@@ -234,6 +284,9 @@ async function onAction(action, btn) {
   const id = btn.dataset.id;
   const value = btn.dataset.value;
 
+  // 任何动作前先把分类行里可能还挂着的编辑落盘
+  await flushCategorySave();
+
   try {
     switch (action) {
       // 导航
@@ -248,10 +301,11 @@ async function onAction(action, btn) {
         capture(); ui.form.categoryId = id; await refresh(); break;
       case 'repeat-last': {
         capture();
-        const last = (await repo.search({ limit: 1 }))[0];
-        if (!last) { toast('还没有可以重复的流水'); break; }
+        // ★ 只重复「同类型」的最近一笔，切到收入不会带出支出内容
+        const last = await repo.lastTransactionOfType(ui.form.type);
+        if (!last) { toast(`还没有可以重复的${ui.form.type === 'income' ? '收入' : '支出'}流水`); break; }
         ui.form = {
-          ...emptyForm(), type: last.type,
+          ...emptyForm(), type: ui.form.type,
           amount: toYuanInput(last.amountMinor),
           categoryId: last.categoryId, accountId: last.accountId,
           excludeFromStats: Boolean(last.excludeFromStats)
@@ -260,22 +314,24 @@ async function onAction(action, btn) {
         toast('已填上一笔，确认金额后保存');
         break;
       }
-      /** 常用备注词：点一次加进去，再点一次去掉；不重绘，保住键盘与焦点 */
+      /** 常用备注词：点一次加进去，再点一次去掉；保持备注框焦点，键盘不收起 */
       case 'append-note': {
         const word = String(value || '').trim();
-        if (!word) break;
         const input = page.querySelector('input[data-field="note"]');
-        const parts = String(input ? input.value : (ui.form.note || ''))
-          .split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean);
-        let next;
-        if (parts.includes(word)) next = parts.filter((p) => p !== word).join(' ');
-        else next = [...parts, word].join(' ');
-        if (input) input.value = next;
+        if (!word || !input) break;
+        const parts = String(input.value).split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean);
+        const next = parts.includes(word)
+          ? parts.filter((p) => p !== word).join(' ')
+          : [...parts, word].join(' ');
+        input.value = next;
         ui.form.note = next;
         const set = new Set(next.split(/\s+/));
         page.querySelectorAll('[data-action="append-note"]').forEach((b) => {
           b.classList.toggle('on', set.has(b.dataset.value));
         });
+        // 焦点抢回备注框、光标放到末尾 —— 可以继续接着打字
+        input.focus({ preventScroll: true });
+        try { input.setSelectionRange(next.length, next.length); } catch { /* 某些输入类型不支持 */ }
         break;
       }
       case 'save-tx': {
@@ -297,7 +353,8 @@ async function onAction(action, btn) {
           await repo.addTransaction(patch);
           toast(`已记 ${money(amountMinor)}`);
         }
-        resetForm(); ui.tab = 'home'; ui.keyword = ''; ui.filters = emptyFilters();
+        // ★ 只重置表单，不清空首页的搜索词与筛选条件
+        resetForm(); ui.tab = 'home';
         await refresh();
         break;
       }
@@ -308,6 +365,7 @@ async function onAction(action, btn) {
         resetForm(); ui.tab = 'home'; await refresh(); toast('已移入最近删除');
         break;
       case 'cancel-edit':
+        // ★ 取消编辑同样保留筛选，回到原来的筛选结果
         resetForm(); ui.tab = 'home'; await refresh(); break;
       case 'edit-tx': {
         capture();
@@ -328,10 +386,16 @@ async function onAction(action, btn) {
       case 'toggle-filters':
         capture(); ui.showFilters = !ui.showFilters; await refresh(); break;
       case 'toggle-cat-filter': {
-        capture();
-        const arr = ui.filters.categoryIds;
-        ui.filters.categoryIds = arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
-        await refresh();
+        // ★ 不 capture()：避免把面板里还没点「应用筛选」的日期/金额值提前混进来。
+        //   只切 chip 状态 + 局部重绘列表，chips 的滚动位置与多选状态都不会丢。
+        const arr = ui.filters.categoryIds || [];
+        ui.filters.categoryIds = arr.includes(id)
+          ? arr.filter((x) => x !== id) : [...arr, id];
+        const set = new Set(ui.filters.categoryIds);
+        page.querySelectorAll('[data-action="toggle-cat-filter"]').forEach((b) => {
+          b.classList.toggle('on', set.has(b.dataset.id));
+        });
+        await refresh({ listOnly: true });
         break;
       }
       case 'apply-filters': capture(); await refresh(); toast('筛选已应用'); break;
@@ -343,6 +407,7 @@ async function onAction(action, btn) {
       case 'period-prev': ui.offset -= 1; await refresh(); break;
       case 'period-next': if (ui.offset < 0) { ui.offset += 1; await refresh(); } break;
       case 'toggle-work': capture(); ui.includeWork = !ui.includeWork; await refresh(); break;
+      case 'set-stat-type': ui.statType = value; await refresh(); break;
 
       // 导出 / 恢复（分享必须在手势同步链里发起，故用 ctx.state 同步生成文本）
       case 'export-json': {
@@ -409,19 +474,11 @@ async function onAction(action, btn) {
         break;
       }
 
-      // 分类
-      case 'add-category':
-        await repo.createCategory({ name: '新分类', type: value || 'expense' });
-        await refresh(); break;
-      case 'save-category': {
-        const row = page.querySelector(`[data-category-row="${CSS.escape(id)}"]`);
-        if (!row) break;
-        const f = readFields(row);
-        await repo.updateCategory(id, {
-          name: String(f.name || '').trim() || '未命名',
-          emoji: f.emoji || '🏷️'
-        });
-        await refresh(); toast('分类已保存');
+      // 分类（名称 / 图标自动保存，设置页已去掉「存」按钮）
+      case 'add-category': {
+        const created = await repo.createCategory({ name: '', type: value || 'expense' });
+        ui.focusCategoryId = created.id;
+        await refresh();
         break;
       }
       case 'del-category':
@@ -495,29 +552,50 @@ function bindEvents() {
     onAction(btn.dataset.action, btn);
   });
 
-  // 搜索框：只重绘列表，保住输入焦点
+  // ★ 阻止「点击常用词 chip」把焦点从备注框抢走（mousedown 阶段就拦），
+  //   否则 iOS 会收起键盘，用户没法接着打字。click 仍会正常触发。
+  const keepNoteFocus = (e) => {
+    if (e.target.closest?.('[data-action="append-note"]')) e.preventDefault();
+  };
+  appEl.addEventListener('mousedown', keepNoteFocus, true);
+  appEl.addEventListener('pointerdown', (e) => {
+    keepNoteFocus(e);
+    // ★ 点击日期框以外时收起系统日期滚轮。
+    //   绝不在 change 里 blur —— iOS 滚动年 / 月也会触发 change，
+    //   会把滚轮抢先收起，导致根本选不到「日」。
+    if (e.target.closest?.('input[type="date"]')) return;
+    const active = document.activeElement;
+    if (active && active.type === 'date' && appEl.contains(active)) active.blur();
+  }, true);
+
   appEl.addEventListener('input', (e) => {
-    if (e.target?.dataset?.field === 'keyword') {
-      ui.keyword = e.target.value;
+    const el = e.target;
+    const row = el.closest?.('[data-category-row]');
+    if (row && (el.dataset.field === 'name' || el.dataset.field === 'emoji')) {
+      queueCategorySave(row);   // 改完自动存，不重绘、不打断输入
+      return;
+    }
+    if (el.dataset?.field === 'keyword') {
+      ui.keyword = el.value;
       refresh({ listOnly: true }).catch(() => {});
     }
   });
 
   appEl.addEventListener('change', (e) => {
     const el = e.target;
-    // ★ iOS Safari 选完日期后滚轮不会自己收起：主动 blur 让它隐藏
-    if (el?.type === 'date') {
-      capture();
-      el.blur();
-      requestAnimationFrame(() => el.blur());
-      return;
-    }
+    const row = el.closest?.('[data-category-row]');
+    if (row) { flushCategorySave(); return; }
     // 周期类型 / 结束条件改变时要重绘对应字段
     const field = el?.dataset?.field;
     if (field === 'cycle' || field === 'endType') {
       capture();
       refresh().catch(() => {});
     }
+  });
+
+  // 分类行失焦（切 Tab、点别处）时也立即落盘，不等防抖
+  appEl.addEventListener('focusout', (e) => {
+    if (e.target.closest?.('[data-category-row]')) flushCategorySave();
   });
 }
 

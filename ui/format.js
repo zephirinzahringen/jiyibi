@@ -75,3 +75,21 @@ export function ruleLabel(rule) {
   if (rule.cycle === 'yearly') return `每年 ${rule.monthOfYear ?? '—'}-${rule.dayOfYear ?? '—'}`;
   return base;
 }
+
+/**
+ * ★ v1.3.0：从系统 emoji 键盘输入的内容里取「第一个完整字形」，
+ * 兼容 ZWJ 组合（👨‍👩‍👧）、变体选择符（☀️）、肤色修饰等。
+ * 用户粘贴「🍜 午餐」也只会留下 🍜。
+ */
+export function firstEmoji(value) {
+  const s = String(value ?? '').trim();
+  if (!s) return '';
+  try {
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      return [...new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(s)][0]?.segment || '';
+    }
+  } catch { /* 老 Safari 回退 */ }
+  // 回退：保留 Emoji 变体选择符与零宽连接符，避免把组合 emoji 拆成半个
+  const m = s.match(/[\p{Extended_Pictographic}\p{Emoji_Presentation}](?:\uFE0F|\u200D[\p{Extended_Pictographic}\p{Emoji_Presentation}]|\p{Emoji_Modifier})*/u);
+  return m ? m[0] : Array.from(s)[0] || '';
+}

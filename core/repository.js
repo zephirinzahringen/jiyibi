@@ -9,11 +9,20 @@ import {
 } from './backup.js';
 import { makeRecurringRule, dueDatesUntil } from './recurring.js';
 
-/** 备注常用词的兜底预设；用户实际用过的词会自动排到前面 */
-export const NOTE_PRESETS = Object.freeze([
-  '早餐', '午餐', '晚餐', '咖啡', '打车', '地铁',
-  '超市', '网购', '话费', '房租', '水电', '零食'
-]);
+/**
+ * ★ v1.3.0：支出与收入的常用词各自独立，切到「收入」不会再冒出「午餐 / 打车」。
+ * 用户实际用过的词（同类型）会自动排到前面。
+ */
+export const NOTE_PRESETS = Object.freeze({
+  expense: Object.freeze([
+    '早餐', '午餐', '晚餐', '咖啡', '打车', '地铁',
+    '超市', '网购', '话费', '房租', '水电', '零食'
+  ]),
+  income: Object.freeze([
+    '工资', '奖金', '报销', '退款', '红包', '兼职',
+    '利息', '分红', '转账', '收款', '补贴', '结余'
+  ])
+});
 
 export class LedgerRepository {
   constructor(adapter) {
@@ -43,14 +52,15 @@ export class LedgerRepository {
   }
 
   /**
-   * 常用备注词：从已有流水的备注里按频次学习，再用预设补齐。
+   * 常用备注词：只从「同类型」流水里按频次学习，再用该类型的预设补齐。
    * 不额外存库 —— 越用越贴合你的账本，且快照格式不变。
+   * @param {'expense'|'income'} type
    */
-  async suggestNoteKeywords(limit = 12) {
+  async suggestNoteKeywords(type = TX_TYPE.expense, limit = 12) {
     const state = await this.adapter.dumpAll();
     const freq = new Map();
     for (const t of state.transactions) {
-      if (!t.note) continue;
+      if (!t.note || t.type !== type) continue;
       const note = String(t.note);
       if (note.startsWith('周期账')) continue;
       for (const w of note.split(/[\s,，、/|]+/).map((x) => x.trim()).filter(Boolean)) {
@@ -60,8 +70,19 @@ export class LedgerRepository {
     const learned = [...freq.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
       .map(([w]) => w);
-    const custom = Array.isArray(state.meta.noteKeywords) ? state.meta.noteKeywords : [];
-    return [...new Set([...custom, ...learned, ...NOTE_PRESETS])].slice(0, limit);
+    // meta.noteKeywords 支持 { expense: [], income: [] } 与旧版扁平数组两种形态
+    const raw = state.meta.noteKeywords;
+    const custom = Array.isArray(raw) ? raw : (Array.isArray(raw?.[type]) ? raw[type] : []);
+    const presets = NOTE_PRESETS[type] || NOTE_PRESETS.expense;
+    return [...new Set([...custom, ...learned, ...presets])].slice(0, limit);
+  }
+
+  /** ★ 重复上一笔：只取「同类型」的最近一笔，避免切到收入却带出支出内容 */
+  async lastTransactionOfType(type = TX_TYPE.expense) {
+    const rows = await this.adapter.listTransactions({
+      types: [type], includeDeleted: false, limit: 1
+    });
+    return rows[0] || null;
   }
 
   // ---- 流水 ----

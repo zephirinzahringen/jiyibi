@@ -6,8 +6,7 @@
 import { esc, money, signedMoney, dateLabel, periodRange, scopeLabel, typeLabel, ruleLabel, CYCLE_LABEL, toYuanInput } from './format.js';
 import { donutChart, trendChart } from './charts.js';
 import {
-  SCOPE, TX_TYPE, ACCOUNT_TYPES, CATEGORY_EMOJIS, EMOJI_LABELS,
-  emojiForCategory, localDate, toMinor
+  SCOPE, TX_TYPE, ACCOUNT_TYPES, emojiForCategory, localDate, toMinor
 } from '../core/models.js';
 import { CYCLE, END_TYPE } from '../core/recurring.js';
 
@@ -84,7 +83,14 @@ function filterPanel(ctx) {
   // 收起时返回空：搜索栏右侧已经有一个「筛选」按钮，不要再渲染第二个
   if (!ui.showFilters) return '';
   const f = ui.filters;
-  const catChips = state.categories.map((c) => {
+  // ★ 按「支出在前、收入在后 + sortOrder」稳定排序。
+  // IndexedDB getAll() 按主键（随机 UUID）返回，不排序的话每次打开顺序都变，
+  // 新增分类也会混在中间，看起来就像「筛不到那个分类」。
+  const sortedCats = [...state.categories].sort((a, b) => {
+    const t = (a.type === b.type) ? 0 : (a.type === 'expense' ? -1 : 1);
+    return t || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+  });
+  const catChips = sortedCats.map((c) => {
     const on = f.categoryIds.includes(c.id);
     return `<button type="button" class="chip ${on ? 'on' : ''}" data-action="toggle-cat-filter" data-id="${esc(c.id)}">${esc(c.emoji || emojiForCategory(c.name))} ${esc(c.name)}</button>`;
   }).join('');
@@ -227,6 +233,14 @@ function stats(ctx) {
   const { ui, summary } = ctx;
   const r = periodRange(ui.period, ui.offset);
   const includeWork = ui.includeWork;
+  // ★ v1.3.0：收入与支出彻底分开。环形图、分类明细跟随这里切换；
+  // 数据层 summarize() 也已把两类分组拆开累计，不再混在同一个 Map 里。
+  const statType = ui.statType === 'income' ? 'income' : 'expense';
+  const isIncome = statType === 'income';
+  const typeCn = isIncome ? '收入' : '支出';
+  const catRows = isIncome ? (summary.byCategoryIncome || []) : (summary.byCategory || []);
+  const catTotal = isIncome ? summary.incomeMinor : summary.expenseMinor;
+
   return `
     ${head('统计', '默认排除工作账户 · 口径只实现一处')}
 
@@ -239,6 +253,11 @@ function stats(ctx) {
       <button type="button" class="ghost-btn" data-action="period-prev">‹ 上期</button>
       <b>${esc(r.label)}</b>
       <button type="button" class="ghost-btn" data-action="period-next" ${ui.offset >= 0 ? 'disabled' : ''}>下期 ›</button>
+    </div>
+
+    <div class="segment type-switch">
+      <button type="button" class="${!isIncome ? 'on' : ''}" data-action="set-stat-type" data-value="expense">支出 ${money(summary.expenseMinor)}</button>
+      <button type="button" class="${isIncome ? 'on' : ''}" data-action="set-stat-type" data-value="income">收入 ${money(summary.incomeMinor)}</button>
     </div>
 
     <div class="switch-row compact" data-action="toggle-work" role="button" tabindex="0">
@@ -256,8 +275,14 @@ function stats(ctx) {
       </div>
     </div>
 
-    <div class="card"><h2>分类占比 · 支出</h2>${donutChart(summary.byCategory, summary.expenseMinor)}</div>
-    <div class="card"><h2>收支趋势</h2>${trendChart(summary.trend)}</div>
+    <div class="card">
+      <h2>分类占比 · ${typeCn}</h2>
+      ${donutChart(catRows, catTotal)}
+      <p class="hint">只统计「${typeCn}」流水的分类，合计 ${money(catTotal)}。</p>
+    </div>
+    <div class="card"><h2>收支趋势</h2>${trendChart(summary.trend)}
+      <p class="hint">红线为支出、绿线为收入，两条线独立绘制。</p>
+    </div>
 
     <div class="card">
       <h2>账户余额</h2>
@@ -271,10 +296,10 @@ function stats(ctx) {
     </div>
 
     <div class="card">
-      <h2>分类明细</h2>
-      ${summary.byCategory.length ? summary.byCategory.map((c) => `
+      <h2>分类明细 · ${typeCn}</h2>
+      ${catRows.length ? catRows.map((c) => `
         <div class="bal-row"><span>${esc(c.name)}</span><b>${money(c.amountMinor)}</b></div>`).join('')
-        : '<p>本期没有记录</p>'}
+        : `<p>本期没有${typeCn}记录</p>`}
       <p class="hint">共 ${summary.count} 笔有效流水 · ${esc(summary.from)} ~ ${esc(summary.to)}</p>
     </div>
   `;
@@ -308,26 +333,26 @@ function accountSection(ctx) {
     </div>`;
 }
 
-/** 分类图标用 emoji 下拉，取代原来的取色器 */
-function emojiOptions(current) {
-  const known = CATEGORY_EMOJIS.includes(current);
-  const extra = current && !known
-    ? `<option value="${esc(current)}" selected>${esc(current)} 自定义</option>` : '';
-  return extra + CATEGORY_EMOJIS.map((e) => `
-    <option value="${esc(e)}" ${e === current ? 'selected' : ''}>${esc(e)} ${esc(EMOJI_LABELS[e] || '')}</option>
-  `).join('');
-}
-
+/**
+ * ★ v1.3.0 分类行：
+ * - 图标改成普通文本输入框：点一下用「手机系统自带的 emoji 键盘」输入任意 emoji，
+ *   不再是我预设的下拉列表（用户明确要的是系统键盘里的全套 emoji）
+ * - 内容 / 图标改动自动保存，去掉「存」按钮
+ * - 新增分类的名称框留空并自动聚焦，不用先删掉默认值
+ */
 function categorySection(ctx) {
   const { state } = ctx;
   const group = (type) => state.categories
     .filter((c) => c.type === type)
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((c) => `
-      <div class="edit-row" data-category-row="${esc(c.id)}">
-        <input type="text" data-field="name" value="${esc(c.name)}" aria-label="分类名">
-        <select data-field="emoji" aria-label="分类图标">${emojiOptions(c.emoji || emojiForCategory(c.name))}</select>
-        <button type="button" class="mini-btn" data-action="save-category" data-id="${esc(c.id)}">存</button>
+      <div class="edit-row cat-row" data-category-row="${esc(c.id)}">
+        <input type="text" class="emoji-field" data-field="emoji"
+          value="${esc(c.emoji || emojiForCategory(c.name))}"
+          autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
+          aria-label="分类图标，用系统 emoji 键盘输入">
+        <input type="text" data-field="name" value="${esc(c.name)}"
+          placeholder="输入分类名" aria-label="分类名">
         <button type="button" class="mini-btn danger" data-action="del-category" data-id="${esc(c.id)}">删</button>
       </div>`).join('');
   return `
@@ -336,7 +361,7 @@ function categorySection(ctx) {
         <button type="button" class="mini-btn" data-action="add-category" data-value="expense">＋ 支出</button>
         <button type="button" class="mini-btn" data-action="add-category" data-value="income">＋ 收入</button>
       </h2>
-      <p class="hint">图标已改为 emoji，直接在下拉里挑。新增的分类会排在同组最后。</p>
+      <p class="hint">点图标框，切到系统键盘的 😀 就能选任意 emoji；名称与图标改完自动保存，不用点「存」。新增的分类排在同组最后，名称框留空可直接输入。</p>
       <div class="sub-head">支出</div><div class="edit-list">${group('expense')}</div>
       <div class="sub-head">收入</div><div class="edit-list">${group('income')}</div>
     </div>`;
