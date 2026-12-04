@@ -9,6 +9,12 @@ import {
 } from './backup.js';
 import { makeRecurringRule, dueDatesUntil } from './recurring.js';
 
+/** 备注常用词的兜底预设；用户实际用过的词会自动排到前面 */
+export const NOTE_PRESETS = Object.freeze([
+  '早餐', '午餐', '晚餐', '咖啡', '打车', '地铁',
+  '超市', '网购', '话费', '房租', '水电', '零食'
+]);
+
 export class LedgerRepository {
   constructor(adapter) {
     if (!adapter) throw new Error('LedgerRepository 需要注入 StorageAdapter');
@@ -21,6 +27,42 @@ export class LedgerRepository {
   getMeta() { return this.adapter.getMeta(); }
   setMeta(patch) { return this.adapter.setMeta(patch); }
   getState() { return this.adapter.dumpAll(); }
+
+  /** 默认账户：设置页点「设为默认」写入；已归档/已删时 open() 会自动回退 */
+  async setDefaultAccount(id) {
+    await this.adapter.setMeta({ defaultAccountId: id || null });
+  }
+  async resolveDefaultAccountId() {
+    const state = await this.adapter.dumpAll();
+    const valid = state.accounts.find(
+      (a) => a.id === state.meta.defaultAccountId && !a.archived
+    );
+    if (valid) return valid.id;
+    return state.accounts.find((a) => a.scope === 'personal' && !a.archived)?.id
+      || state.accounts.find((a) => !a.archived)?.id || null;
+  }
+
+  /**
+   * 常用备注词：从已有流水的备注里按频次学习，再用预设补齐。
+   * 不额外存库 —— 越用越贴合你的账本，且快照格式不变。
+   */
+  async suggestNoteKeywords(limit = 12) {
+    const state = await this.adapter.dumpAll();
+    const freq = new Map();
+    for (const t of state.transactions) {
+      if (!t.note) continue;
+      const note = String(t.note);
+      if (note.startsWith('周期账')) continue;
+      for (const w of note.split(/[\s,，、/|]+/).map((x) => x.trim()).filter(Boolean)) {
+        freq.set(w, (freq.get(w) || 0) + 1);
+      }
+    }
+    const learned = [...freq.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+      .map(([w]) => w);
+    const custom = Array.isArray(state.meta.noteKeywords) ? state.meta.noteKeywords : [];
+    return [...new Set([...custom, ...learned, ...NOTE_PRESETS])].slice(0, limit);
+  }
 
   // ---- 流水 ----
   async addTransaction(patch) {
@@ -78,8 +120,14 @@ export class LedgerRepository {
   }
 
   // ---- 账户 / 分类 / 周期账 ----
+  /** 新增账户排在同作用域最后，不会插到已有账户前面 */
   async createAccount(patch = {}) {
-    const a = makeAccount(patch);
+    const state = await this.adapter.dumpAll();
+    const scope = patch.scope || 'personal';
+    const maxOrder = state.accounts
+      .filter((a) => a.scope === scope)
+      .reduce((m, a) => Math.max(m, Number(a.sortOrder) || 0), -1);
+    const a = makeAccount({ ...patch, sortOrder: maxOrder + 1 });
     await this.adapter.saveAccount(a);
     return a;
   }
@@ -91,8 +139,14 @@ export class LedgerRepository {
   }
   deleteAccount(id) { return this.adapter.deleteAccount(id); }
 
+  /** ★ 新增分类排在同类型最后（v1.2.0 修正） */
   async createCategory(patch = {}) {
-    const c = makeCategory(patch);
+    const state = await this.adapter.dumpAll();
+    const type = patch.type || 'expense';
+    const maxOrder = state.categories
+      .filter((c) => c.type === type)
+      .reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), -1);
+    const c = makeCategory({ ...patch, type, sortOrder: maxOrder + 1 });
     await this.adapter.saveCategory(c);
     return c;
   }
@@ -123,7 +177,6 @@ export class LedgerRepository {
   /**
    * 启动补跑：算出所有「<= 今天」的漏掉到期日 → 生成流水 →
    * 全部算完后一次性落盘，避免补跑到一半被杀留下半截数据。
-   * 返回 { generated, txs } 供 UI 提示。
    */
   async generateRecurring(today = localDate()) {
     const state = await this.adapter.dumpAll();

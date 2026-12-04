@@ -13,6 +13,33 @@ export const ACCOUNT_TYPES = Object.freeze([
   'cash', 'bank', 'alipay', 'wechat', 'credit', 'other'
 ]);
 
+/** 分类图标：用 emoji 取代纯色块，设置页可直接挑选 */
+export const CATEGORY_EMOJIS = Object.freeze([
+  '🍜', '🍚', '☕', '🍎', '🚌', '🚕', '⛽', '✈️',
+  '🛍️', '👕', '🏠', '🎮', '🎬', '💊', '📚', '🎁',
+  '📦', '💰', '🎉', '📈', '🧰', '✨', '🐱', '📱',
+  '💳', '🧾', '🏦', '🧧', '💼', '🏷️'
+]);
+
+export const EMOJI_LABELS = Object.freeze({
+  '🍜': '餐饮', '🍚': '主食', '☕': '咖啡', '🍎': '水果',
+  '🚌': '公交', '🚕': '打车', '⛽': '加油', '✈️': '旅行',
+  '🛍️': '购物', '👕': '衣物', '🏠': '居住', '🎮': '娱乐',
+  '🎬': '影音', '💊': '医疗', '📚': '教育', '🎁': '人情',
+  '📦': '其他', '💰': '工资', '🎉': '奖金', '📈': '理财',
+  '🧰': '兼职', '✨': '其他收入', '🐱': '宠物', '📱': '话费',
+  '💳': '信用卡', '🧾': '账单', '🏦': '银行', '🧧': '红包',
+  '💼': '工作', '🏷️': '标签'
+});
+
+/** 旧账本/旧快照里的分类没有 emoji 时，按名称认领一个默认图标 */
+const EMOJI_BY_NAME = new Map(
+  defaultCategories().map((c) => [c.name, c.emoji])
+);
+export function emojiForCategory(name) {
+  return EMOJI_BY_NAME.get(String(name || '').trim()) || '🏷️';
+}
+
 /** 金额：字符串 → 整数「分」，全程不经过浮点乘法 */
 export function toMinor(input) {
   const s = String(input).trim().replace(/,/g, '');
@@ -73,7 +100,8 @@ export function makeCategory(patch = {}) {
     parentId: null,
     type: TX_TYPE.expense,
     icon: 'tag',
-    color: '#8a8d98',
+    emoji: '🏷️',          // ★ v1.2.0：显示用 emoji
+    color: '#8a8d98',     // 保留字段以兼容旧快照，界面不再使用
     sortOrder: 0,
     isDefault: false,
     ...patch
@@ -83,6 +111,7 @@ export function makeCategory(patch = {}) {
 /**
  * 流水。amountMinor 必须为正整数分（方向由 type 表达）。
  * deletedAt 非空 = 软删除；excludeFromStats = 账户间搬钱的对冲标记。
+ * v1.2.0 起「记一笔」页不再暴露 excludeFromStats 开关，字段保留以兼容旧数据。
  */
 export function makeTransaction(patch = {}) {
   const tx = {
@@ -114,11 +143,18 @@ export function makeTransaction(patch = {}) {
 
 /** 首次启动播种：默认分类 + 三个个人账户 + 一个工作账户（均可改名/删除） */
 export function defaultCategories() {
-  const expense = ['餐饮', '交通', '购物', '居住', '娱乐', '医疗', '教育', '人情', '其他'];
-  const income = ['工资', '奖金', '理财', '兼职', '其他收入'];
+  const expense = [
+    ['餐饮', '🍜'], ['交通', '🚌'], ['购物', '🛍️'], ['居住', '🏠'],
+    ['娱乐', '🎮'], ['医疗', '💊'], ['教育', '📚'], ['人情', '🎁'], ['其他', '📦']
+  ];
+  const income = [
+    ['工资', '💰'], ['奖金', '🎉'], ['理财', '📈'], ['兼职', '🧰'], ['其他收入', '✨']
+  ];
   return [
-    ...expense.map((name, i) => makeCategory({ name, type: TX_TYPE.expense, sortOrder: i, isDefault: true })),
-    ...income.map((name, i) => makeCategory({ name, type: TX_TYPE.income, sortOrder: 100 + i, isDefault: true }))
+    ...expense.map(([name, emoji], i) =>
+      makeCategory({ name, emoji, type: TX_TYPE.expense, sortOrder: i, isDefault: true })),
+    ...income.map(([name, emoji], i) =>
+      makeCategory({ name, emoji, type: TX_TYPE.income, sortOrder: 100 + i, isDefault: true }))
   ];
 }
 

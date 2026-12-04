@@ -62,8 +62,8 @@ export class IndexedDbAdapter extends StorageAdapter {
         this.db = req.result;
         try {
           const raw = await this.dumpAll();
-          const { state, applied, seeded } = prepareState(raw);
-          if (applied.length || seeded) await this.replaceAll(state); // 迁移/播种结果落盘
+          const prepared = prepareState(raw);
+          if (prepared.needsWrite) await this.replaceAll(prepared.state); // 只在真有变化时落盘
           resolve();
         } catch (err) { reject(err); }
       };

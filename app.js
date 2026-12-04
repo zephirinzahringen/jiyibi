@@ -3,7 +3,7 @@
  *
  * 关键约束：
  * - 所有写入经 Repository → StorageAdapter 单事务落盘，成功后才 refresh 重绘，不做乐观更新
- * - 导出分享必须在用户手势的同步调用链里发起，故快照文本用 refresh 时已读好的 ctx.state 同步生成
+ * - 导出分享必须在用户点击手势的同步调用链里发起，故快照文本用 refresh 时已读好的 ctx.state 同步生成
  * - SW 更新后自动 reload 一次，用户「完全退出重开」即可拿到新版
  */
 import { TABS, renderTab, renderTxList, readFields, parseAmount } from './ui/tabs.js';
@@ -14,7 +14,7 @@ import { buildSnapshot, serializeSnapshot, toCsv } from './core/backup.js';
 import { END_TYPE } from './core/recurring.js';
 
 /** 🔧 每次改代码发布新版本时把这里 +1，设置页能一眼确认手机上跑的是不是新版 */
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 
 const isStandalone =
   navigator.standalone === true ||
@@ -107,7 +107,6 @@ async function registerSW() {
       });
     }
   } catch (err) {
-    // 不阻断使用：只是断网可能打不开，首次联网重开一次即可
     console.warn('[记一笔] SW 注册失败', err);
   }
 }
@@ -136,6 +135,11 @@ async function refresh({ listOnly = false } = {}) {
   const state = await repo.getState();
   const meta = state.meta || {};
 
+  // 默认账户：只在「新增」且用户还没选时预填，编辑态不覆盖
+  if (ui.tab === 'add' && !ui.editingId && !ui.form.accountId) {
+    ui.form.accountId = (await repo.resolveDefaultAccountId()) || '';
+  }
+
   const homeRange = repo.currentMonthRange();
   const statRange = periodRange(ui.period, ui.offset);
   let homeSummary, statSummary, txs;
@@ -156,6 +160,7 @@ async function refresh({ listOnly = false } = {}) {
     repo, state, ui,
     txs, deleted,
     summary: ui.tab === 'stats' ? statSummary : homeSummary,
+    noteKeywords: await repo.suggestNoteKeywords(10),
     rollbacks: await repo.listRollbacks(),
     exportDays: daysSince(meta.lastExportedAt),
     schemaVersion: meta.schemaVersion ?? null,
@@ -241,8 +246,6 @@ async function onAction(action, btn) {
         capture(); ui.form.type = value; ui.form.categoryId = null; await refresh(); break;
       case 'set-category':
         capture(); ui.form.categoryId = id; await refresh(); break;
-      case 'quick-amount':
-        capture(); ui.form.amount = value; await refresh(); break;
       case 'repeat-last': {
         capture();
         const last = (await repo.search({ limit: 1 }))[0];
@@ -257,6 +260,24 @@ async function onAction(action, btn) {
         toast('已填上一笔，确认金额后保存');
         break;
       }
+      /** 常用备注词：点一次加进去，再点一次去掉；不重绘，保住键盘与焦点 */
+      case 'append-note': {
+        const word = String(value || '').trim();
+        if (!word) break;
+        const input = page.querySelector('input[data-field="note"]');
+        const parts = String(input ? input.value : (ui.form.note || ''))
+          .split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean);
+        let next;
+        if (parts.includes(word)) next = parts.filter((p) => p !== word).join(' ');
+        else next = [...parts, word].join(' ');
+        if (input) input.value = next;
+        ui.form.note = next;
+        const set = new Set(next.split(/\s+/));
+        page.querySelectorAll('[data-action="append-note"]').forEach((b) => {
+          b.classList.toggle('on', set.has(b.dataset.value));
+        });
+        break;
+      }
       case 'save-tx': {
         capture();
         const f = ui.form;
@@ -267,8 +288,7 @@ async function onAction(action, btn) {
         const patch = {
           type: f.type, amountMinor, accountId: f.accountId,
           categoryId: f.categoryId || null, date: f.date || localDate(),
-          note: String(f.note || '').trim(),
-          excludeFromStats: Boolean(f.excludeFromStats)
+          note: String(f.note || '').trim()
         };
         if (ui.editingId) {
           await repo.editTransaction(ui.editingId, patch);
@@ -378,6 +398,10 @@ async function onAction(action, btn) {
         await refresh(); toast('账户已保存');
         break;
       }
+      case 'set-default-account':
+        await repo.setDefaultAccount(id);
+        await refresh(); toast('已设为记一笔的默认账户');
+        break;
       case 'del-account': {
         if (!confirm('删除这个账户？若已有流水，会自动转为归档以保住历史账。')) break;
         const r = await repo.deleteAccount(id);
@@ -393,7 +417,10 @@ async function onAction(action, btn) {
         const row = page.querySelector(`[data-category-row="${CSS.escape(id)}"]`);
         if (!row) break;
         const f = readFields(row);
-        await repo.updateCategory(id, { name: String(f.name || '').trim() || '未命名', color: f.color });
+        await repo.updateCategory(id, {
+          name: String(f.name || '').trim() || '未命名',
+          emoji: f.emoji || '🏷️'
+        });
         await refresh(); toast('分类已保存');
         break;
       }
@@ -476,9 +503,17 @@ function bindEvents() {
     }
   });
 
-  // 周期类型 / 结束条件改变时要重绘对应字段
   appEl.addEventListener('change', (e) => {
-    const field = e.target?.dataset?.field;
+    const el = e.target;
+    // ★ iOS Safari 选完日期后滚轮不会自己收起：主动 blur 让它隐藏
+    if (el?.type === 'date') {
+      capture();
+      el.blur();
+      requestAnimationFrame(() => el.blur());
+      return;
+    }
+    // 周期类型 / 结束条件改变时要重绘对应字段
+    const field = el?.dataset?.field;
     if (field === 'cycle' || field === 'endType') {
       capture();
       refresh().catch(() => {});
@@ -489,7 +524,6 @@ function bindEvents() {
 // ---------- 启动 ----------
 async function boot() {
   if (!isStandalone) {
-    // 只读引导：绝不实例化存储、绝不建库、绝不写入
     guideEl.hidden = false;
     appEl.innerHTML = `<div class="page"><div class="card"><h2>记一笔</h2>
       <p>请按上方引导把本页添加到主屏幕，然后从主屏图标打开。当前为 Safari 预览模式，不提供任何写入功能。</p>
@@ -508,7 +542,6 @@ async function boot() {
     await adapter.open();
     repo = new LedgerRepository(adapter);
 
-    // 启动补跑 + 清理过期软删除（都不依赖通知权限）
     const gen = await repo.generateRecurring();
     await repo.purgeExpired(30);
 

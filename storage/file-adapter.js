@@ -51,8 +51,8 @@ export class FileAdapter extends StorageAdapter {
 
   async open() {
     const raw = this._read();
-    const { state, applied, seeded } = prepareState(raw);
-    if (applied.length || seeded || !fs.existsSync(this.path)) this._write(state);
+    const prepared = prepareState(raw);
+    if (prepared.needsWrite || !fs.existsSync(this.path)) this._write(prepared.state);
   }
 
   async dumpAll() { return this._read(); }

@@ -5,7 +5,10 @@
  */
 import { esc, money, signedMoney, dateLabel, periodRange, scopeLabel, typeLabel, ruleLabel, CYCLE_LABEL, toYuanInput } from './format.js';
 import { donutChart, trendChart } from './charts.js';
-import { SCOPE, TX_TYPE, ACCOUNT_TYPES, localDate, toMinor } from '../core/models.js';
+import {
+  SCOPE, TX_TYPE, ACCOUNT_TYPES, CATEGORY_EMOJIS, EMOJI_LABELS,
+  emojiForCategory, localDate, toMinor
+} from '../core/models.js';
 import { CYCLE, END_TYPE } from '../core/recurring.js';
 
 export const TABS = [
@@ -29,10 +32,17 @@ function nameMaps(state) {
   };
 }
 
+/** ★ 分类图标改为 emoji；旧数据没有 emoji 时按名称认领默认图标 */
 function catBadge(cat) {
-  const name = cat?.name || '未分类';
-  const color = cat?.color || '#8a8d98';
-  return `<span class="tx-icon" style="background:${esc(color)}">${esc(name.slice(0, 1))}</span>`;
+  const emoji = cat?.emoji || emojiForCategory(cat?.name);
+  return `<span class="tx-icon" aria-hidden="true">${esc(emoji)}</span>`;
+}
+
+/** 工作账户筛选标签：名字里已含「工作」就不再重复加后缀 */
+function accountOptionLabel(a) {
+  return a.scope === SCOPE.work && !String(a.name).includes('工作')
+    ? `${a.name}（工作）`
+    : a.name;
 }
 
 /** 流水列表（首页与筛选结果共用，可单独重绘以保住搜索框焦点） */
@@ -71,13 +81,12 @@ export function renderTxList(ctx) {
 
 function filterPanel(ctx) {
   const { ui, state } = ctx;
-  if (!ui.showFilters) {
-    return `<button type="button" class="ghost-btn" data-action="toggle-filters">筛选 ▾</button>`;
-  }
+  // 收起时返回空：搜索栏右侧已经有一个「筛选」按钮，不要再渲染第二个
+  if (!ui.showFilters) return '';
   const f = ui.filters;
   const catChips = state.categories.map((c) => {
     const on = f.categoryIds.includes(c.id);
-    return `<button type="button" class="chip ${on ? 'on' : ''}" data-action="toggle-cat-filter" data-id="${esc(c.id)}">${esc(c.name)}</button>`;
+    return `<button type="button" class="chip ${on ? 'on' : ''}" data-action="toggle-cat-filter" data-id="${esc(c.id)}">${esc(c.emoji || emojiForCategory(c.name))} ${esc(c.name)}</button>`;
   }).join('');
   return `
     <div class="filter-panel">
@@ -96,7 +105,7 @@ function filterPanel(ctx) {
         <label>账户
           <select data-field="accountIds">
             <option value="">全部账户</option>
-            ${state.accounts.map((a) => `<option value="${esc(a.id)}" ${f.accountIds === a.id ? 'selected' : ''}>${esc(a.name)}${a.scope === 'work' ? '（工作）' : ''}</option>`).join('')}
+            ${state.accounts.map((a) => `<option value="${esc(a.id)}" ${f.accountIds === a.id ? 'selected' : ''}>${esc(accountOptionLabel(a))}</option>`).join('')}
           </select>
         </label>
       </div>
@@ -147,6 +156,7 @@ function home(ctx) {
   `;
 }
 
+/** ★ v1.2.0：去掉标题与冗余说明，全部塞进一张白卡片，尽量一屏 */
 function add(ctx) {
   const { ui, state } = ctx;
   const f = ui.form;
@@ -158,65 +168,58 @@ function add(ctx) {
 
   const chips = cats.map((c) => `
     <button type="button" class="chip ${f.categoryId === c.id ? 'on' : ''}"
-      data-action="set-category" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('');
+      data-action="set-category" data-id="${esc(c.id)}">${esc(c.emoji || emojiForCategory(c.name))} ${esc(c.name)}</button>`).join('');
 
   const opt = (a) => `<option value="${esc(a.id)}" ${f.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`;
+  const noteWords = new Set(String(f.note || '').split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean));
+  const keywords = (ctx.noteKeywords || []).map((w) => `
+    <button type="button" class="chip tiny ${noteWords.has(w) ? 'on' : ''}"
+      data-action="append-note" data-value="${esc(w)}">${esc(w)}</button>`).join('');
 
   return `
-    ${head(editing ? '编辑流水' : '记一笔', editing ? '改完点保存；删除会进「最近删除」30 天' : '金额 · 分类 · 账户 · 日期 · 备注')}
+    <div class="add-card">
+      <div class="segment">
+        <button type="button" class="${type === 'expense' ? 'on' : ''}" data-action="set-type" data-value="expense">支出</button>
+        <button type="button" class="${type === 'income' ? 'on' : ''}" data-action="set-type" data-value="income">收入</button>
+      </div>
 
-    <div class="segment">
-      <button type="button" class="${type === 'expense' ? 'on' : ''}" data-action="set-type" data-value="expense">支出</button>
-      <button type="button" class="${type === 'income' ? 'on' : ''}" data-action="set-type" data-value="income">收入</button>
-    </div>
+      <div class="amount-line">
+        <div class="amount-box">
+          <span class="cny">¥</span>
+          <input type="text" inputmode="decimal" data-field="amount" value="${esc(f.amount ?? '')}"
+            placeholder="0.00" autocomplete="off" aria-label="金额">
+        </div>
+        <button type="button" class="repeat-btn" data-action="repeat-last" title="重复上一笔">
+          <span class="repeat-ico">⟳</span><span>重复上一笔</span>
+        </button>
+      </div>
 
-    <div class="amount-box">
-      <span class="cny">¥</span>
-      <input type="text" inputmode="decimal" data-field="amount" value="${esc(f.amount ?? '')}"
-        placeholder="0.00" autocomplete="off" aria-label="金额">
-    </div>
-    <div class="quick-row">
-      ${['10', '20', '50', '100'].map((v) => `<button type="button" class="chip" data-action="quick-amount" data-value="${v}">${v}</button>`).join('')}
-      <button type="button" class="chip" data-action="repeat-last">重复上一笔</button>
-    </div>
+      <div class="sec-label">分类</div>
+      <div class="chips compact">${chips || '<small class="muted">还没有分类，去设置里加一个</small>'}</div>
 
-    <div class="card">
-      <h2>分类</h2>
-      <div class="chips">${chips || '<small class="muted">还没有分类，去设置里加一个</small>'}</div>
-    </div>
-
-    <div class="card">
-      <h2>账户</h2>
-      <select data-field="accountId" class="full-select">
-        <option value="">请选择账户</option>
-        <optgroup label="个人">${personal.map(opt).join('')}</optgroup>
-        ${work.length ? `<optgroup label="工作（不计入个人收支）">${work.map(opt).join('')}</optgroup>` : ''}
-      </select>
-      <p class="hint">选工作账户后，这笔不会进入个人收支统计，但搜索与导出始终包含。</p>
-    </div>
-
-    <div class="card">
-      <div class="field-row">
+      <div class="field-row tight">
+        <label>账户
+          <select data-field="accountId">
+            <option value="">请选择账户</option>
+            <optgroup label="个人">${personal.map(opt).join('')}</optgroup>
+            ${work.length ? `<optgroup label="工作">${work.map(opt).join('')}</optgroup>` : ''}
+          </select>
+        </label>
         <label>日期 <input type="date" data-field="date" value="${esc(f.date || localDate())}"></label>
       </div>
-      <label class="block-label">备注
-        <input type="text" data-field="note" value="${esc(f.note ?? '')}" placeholder="选填，方便以后搜" autocomplete="off">
-      </label>
+
+      <div class="sec-label">备注</div>
+      <input type="text" class="note-input" data-field="note" value="${esc(f.note ?? '')}" placeholder="选填，方便以后搜" autocomplete="off">
+      ${keywords ? `<div class="chips note-chips">${keywords}</div>` : ''}
     </div>
 
-    <label class="switch-row">
-      <span><b>不计入统计</b><small>账户之间搬钱时，用「支出 + 收入」两笔对冲，勾上就不会虚增收支</small></span>
-      <input type="checkbox" data-field="excludeFromStats" ${f.excludeFromStats ? 'checked' : ''}>
-      <i></i>
-    </label>
-
-    <button class="big-add" type="button" data-action="save-tx">${editing ? '保存修改' : '保存'}</button>
+    <button class="big-add save-btn" type="button" data-action="save-tx">${editing ? '保存修改' : '保存'}</button>
     ${editing
       ? `<div class="btn-row">
            <button type="button" class="ghost-btn" data-action="cancel-edit">取消编辑</button>
            <button type="button" class="danger-btn" data-action="delete-tx">删除这笔</button>
          </div>`
-      : `<p class="hint center">保存走单事务落盘，成功才刷新界面；不做乐观更新。</p>`}
+      : ''}
   `;
 }
 
@@ -279,6 +282,7 @@ function stats(ctx) {
 
 function accountSection(ctx) {
   const { state } = ctx;
+  const defaultId = state.meta?.defaultAccountId;
   const rows = [...state.accounts].sort((a, b) => a.sortOrder - b.sortOrder).map((a) => `
     <div class="edit-row" data-account-row="${esc(a.id)}">
       <input type="text" data-field="name" value="${esc(a.name)}" aria-label="账户名">
@@ -291,6 +295,7 @@ function accountSection(ctx) {
       </select>
       <input type="number" data-field="initialBalanceYuan" value="${esc(toYuanInput(a.initialBalanceMinor || 0))}" step="0.01" aria-label="初始余额">
       <button type="button" class="mini-btn" data-action="save-account" data-id="${esc(a.id)}">存</button>
+      <button type="button" class="mini-btn ${a.id === defaultId ? 'starred' : ''}" data-action="set-default-account" data-id="${esc(a.id)}">${a.id === defaultId ? '★ 默认' : '☆ 默认'}</button>
       <button type="button" class="mini-btn danger" data-action="del-account" data-id="${esc(a.id)}">删</button>
       ${a.archived ? '<span class="mini-tag">已归档</span>' : ''}
     </div>`).join('');
@@ -298,9 +303,19 @@ function accountSection(ctx) {
   return `
     <div class="card">
       <h2>账户 <button type="button" class="mini-btn" data-action="add-account">＋ 新增</button></h2>
-      <p class="hint">列：名称 / 作用域 / 类型 / 初始余额（元）。有关联流水时「删」会自动转为归档，保住历史账。</p>
+      <p class="hint">列：名称 / 作用域 / 类型 / 初始余额（元）。点「☆ 默认」把它设成记一笔时的预选账户；有关联流水时「删」会自动转为归档。</p>
       <div class="edit-list">${rows}</div>
     </div>`;
+}
+
+/** 分类图标用 emoji 下拉，取代原来的取色器 */
+function emojiOptions(current) {
+  const known = CATEGORY_EMOJIS.includes(current);
+  const extra = current && !known
+    ? `<option value="${esc(current)}" selected>${esc(current)} 自定义</option>` : '';
+  return extra + CATEGORY_EMOJIS.map((e) => `
+    <option value="${esc(e)}" ${e === current ? 'selected' : ''}>${esc(e)} ${esc(EMOJI_LABELS[e] || '')}</option>
+  `).join('');
 }
 
 function categorySection(ctx) {
@@ -311,7 +326,7 @@ function categorySection(ctx) {
     .map((c) => `
       <div class="edit-row" data-category-row="${esc(c.id)}">
         <input type="text" data-field="name" value="${esc(c.name)}" aria-label="分类名">
-        <input type="color" data-field="color" value="${esc(c.color || '#8a8d98')}" aria-label="颜色">
+        <select data-field="emoji" aria-label="分类图标">${emojiOptions(c.emoji || emojiForCategory(c.name))}</select>
         <button type="button" class="mini-btn" data-action="save-category" data-id="${esc(c.id)}">存</button>
         <button type="button" class="mini-btn danger" data-action="del-category" data-id="${esc(c.id)}">删</button>
       </div>`).join('');
@@ -321,6 +336,7 @@ function categorySection(ctx) {
         <button type="button" class="mini-btn" data-action="add-category" data-value="expense">＋ 支出</button>
         <button type="button" class="mini-btn" data-action="add-category" data-value="income">＋ 收入</button>
       </h2>
+      <p class="hint">图标已改为 emoji，直接在下拉里挑。新增的分类会排在同组最后。</p>
       <div class="sub-head">支出</div><div class="edit-list">${group('expense')}</div>
       <div class="sub-head">收入</div><div class="edit-list">${group('income')}</div>
     </div>`;
@@ -404,7 +420,7 @@ function ruleSection(ctx) {
         <label>分类 <select data-field="categoryId">
           <option value="">未分类</option>
           ${state.categories.map((c) =>
-            `<option value="${esc(c.id)}" ${f.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            `<option value="${esc(c.id)}" ${f.categoryId === c.id ? 'selected' : ''}>${esc(c.emoji || emojiForCategory(c.name))} ${esc(c.name)}</option>`).join('')}
         </select></label>
       </div>
       <label class="block-label">备注 <input type="text" data-field="note" value="${esc(f.note ?? '')}" placeholder="如：房租、订阅"></label>
