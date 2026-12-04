@@ -9,12 +9,14 @@
 import { TABS, renderTab, renderTxList, readFields, parseAmount } from './ui/tabs.js';
 import { money, periodRange, toYuanInput, firstEmoji } from './ui/format.js';
 import { shareOrDownload, pickJsonFile, confirmRestore } from './ui/backup-ui.js';
+import { openDatePicker } from './ui/date-picker.js';
 import { localDate, toMinor, TX_TYPE } from './core/models.js';
 import { buildSnapshot, serializeSnapshot, toCsv } from './core/backup.js';
+import { previewExpression } from './core/amount-expr.js';
 import { END_TYPE } from './core/recurring.js';
 
 /** 🔧 每次改代码发布新版本时把这里 +1，设置页能一眼确认手机上跑的是不是新版 */
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 
 const isStandalone =
   navigator.standalone === true ||
@@ -69,6 +71,28 @@ function toast(msg) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+/** 金额框右侧的实时算式预览；纯数字时隐藏，算式不完整显示 "= ?" */
+function updateCalcPreview(page, raw) {
+  const el = page?.querySelector('[data-calc-preview]');
+  if (!el) return;
+  const p = previewExpression(raw);
+  if (!p) {
+    el.hidden = true;
+    el.textContent = '';
+    el.classList.remove('error');
+    return;
+  }
+  el.hidden = false;
+  el.textContent = p.text;
+  el.classList.toggle('error', Boolean(p.error));
+}
+
+/** 插入符号后把焦点与光标放回金额框，键盘不会收起 */
+function restoreAmountFocus(input, caret) {
+  input.focus({ preventScroll: true });
+  try { input.setSelectionRange(caret, caret); } catch { /* 某些输入类型不支持 */ }
 }
 
 function daysSince(iso) {
@@ -235,6 +259,10 @@ function paint() {
   appEl.querySelectorAll('.tabbar button').forEach((b) => {
     b.setAttribute('aria-selected', String(b.dataset.tab === ui.tab));
   });
+  // 重绘（如切支出/收入）后恢复金额算式的实时预览
+  if (ui.tab === 'add') {
+    updateCalcPreview(page, page.querySelector('input[data-field="amount"]')?.value || '');
+  }
 
   // ★ 跨 Tab 切换时把滚动归零：从长页面（设置/统计）切回「记一笔」，
   // iOS 会保留旧 scrollY，导致顶部的支出/收入分段被顶到可视区外。
@@ -312,6 +340,33 @@ async function onAction(action, btn) {
         };
         await refresh();
         toast('已填上一笔，确认金额后保存');
+        break;
+      }
+      /** ★ v1.4.0：金额四则运算键。插入符号后保住键盘与光标 */
+      case 'calc-key': {
+        const input = page.querySelector('input[data-field="amount"]');
+        if (!input) break;
+        const sym = String(value || '');
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? input.value.length;
+        const next = input.value.slice(0, start) + sym + input.value.slice(end);
+        input.value = next;
+        ui.form.amount = next;
+        updateCalcPreview(page, next);
+        restoreAmountFocus(input, start + sym.length);
+        break;
+      }
+      /** 「＝」把算式结果填回输入框；不点也能直接保存，保存时会自动求值 */
+      case 'calc-equals': {
+        const input = page.querySelector('input[data-field="amount"]');
+        if (!input) break;
+        const p = previewExpression(input.value);
+        if (!p) { toast('没有需要计算的算式'); break; }
+        if (p.error) { toast('算式还不完整'); break; }
+        input.value = p.value;
+        ui.form.amount = p.value;
+        updateCalcPreview(page, p.value);
+        restoreAmountFocus(input, p.value.length);
         break;
       }
       /** 常用备注词：点一次加进去，再点一次去掉；保持备注框焦点，键盘不收起 */
@@ -549,30 +604,34 @@ function bindEvents() {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     e.preventDefault();
+    // ★ 日期字段打开自定义两段式面板（面板自身处理选日与关闭）
+    if (btn.dataset.action === 'open-date-picker') {
+      capture();
+      openDatePicker(btn, { onCommit: () => { capture(); } });
+      return;
+    }
     onAction(btn.dataset.action, btn);
   });
 
-  // ★ 阻止「点击常用词 chip」把焦点从备注框抢走（mousedown 阶段就拦），
+  // ★ 阻止「点常用词 / 运算键」把焦点从输入框抢走（mousedown 阶段就拦），
   //   否则 iOS 会收起键盘，用户没法接着打字。click 仍会正常触发。
-  const keepNoteFocus = (e) => {
-    if (e.target.closest?.('[data-action="append-note"]')) e.preventDefault();
+  const keepInputFocus = (e) => {
+    if (e.target.closest?.(
+      '[data-action="append-note"], [data-action="calc-key"], [data-action="calc-equals"]'
+    )) e.preventDefault();
   };
-  appEl.addEventListener('mousedown', keepNoteFocus, true);
-  appEl.addEventListener('pointerdown', (e) => {
-    keepNoteFocus(e);
-    // ★ 点击日期框以外时收起系统日期滚轮。
-    //   绝不在 change 里 blur —— iOS 滚动年 / 月也会触发 change，
-    //   会把滚轮抢先收起，导致根本选不到「日」。
-    if (e.target.closest?.('input[type="date"]')) return;
-    const active = document.activeElement;
-    if (active && active.type === 'date' && appEl.contains(active)) active.blur();
-  }, true);
+  appEl.addEventListener('mousedown', keepInputFocus, true);
+  appEl.addEventListener('pointerdown', keepInputFocus, true);
 
   appEl.addEventListener('input', (e) => {
     const el = e.target;
     const row = el.closest?.('[data-category-row]');
     if (row && (el.dataset.field === 'name' || el.dataset.field === 'emoji')) {
       queueCategorySave(row);   // 改完自动存，不重绘、不打断输入
+      return;
+    }
+    if (el.dataset?.field === 'amount') {
+      updateCalcPreview(document.getElementById('page'), el.value);
       return;
     }
     if (el.dataset?.field === 'keyword') {

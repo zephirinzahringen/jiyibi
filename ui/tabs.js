@@ -9,6 +9,7 @@ import {
   SCOPE, TX_TYPE, ACCOUNT_TYPES, emojiForCategory, localDate, toMinor
 } from '../core/models.js';
 import { CYCLE, END_TYPE } from '../core/recurring.js';
+import { evalAmountExpression, isPlainAmount } from '../core/amount-expr.js';
 
 export const TABS = [
   { key: 'home', label: '首页', icon: '◉' },
@@ -42,6 +43,27 @@ function accountOptionLabel(a) {
   return a.scope === SCOPE.work && !String(a.name).includes('工作')
     ? `${a.name}（工作）`
     : a.name;
+}
+
+/**
+ * ★ v1.4.0 日期字段：隐藏 input 存值（表单读取逻辑不变）+ 可见按钮触发自定义面板。
+ * 原生 input[type=date] 在 iOS 上无法区分「滚完年/月」与「选完日」，
+ * 换成自己的两段式面板后完全可控：年月滚完关掉那一层 → 继续选日 → 选完日整个面板隐藏。
+ */
+export function shortDate(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return '';
+  const [y, m, d] = v.split('-').map(Number);
+  const now = new Date().getFullYear();
+  return y === now ? `${m}月${d}日` : `${y}/${m}/${d}`;
+}
+
+function dateField(field, value, placeholder = '选日期') {
+  const v = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : '';
+  const text = v ? shortDate(v) : placeholder;
+  const cls = v ? 'date-trigger' : 'date-trigger empty';
+  return `<input type="hidden" data-field="${esc(field)}" value="${esc(v)}">
+    <button type="button" class="${cls}" data-action="open-date-picker"
+      aria-label="选择日期">${esc(text)}<span class="date-caret">▾</span></button>`;
 }
 
 /** 流水列表（首页与筛选结果共用，可单独重绘以保住搜索框焦点） */
@@ -97,8 +119,8 @@ function filterPanel(ctx) {
   return `
     <div class="filter-panel">
       <div class="field-row">
-        <label>起始 <input type="date" data-field="from" value="${esc(f.from)}"></label>
-        <label>结束 <input type="date" data-field="to" value="${esc(f.to)}"></label>
+        <label>起始 ${dateField('from', f.from)}</label>
+        <label>结束 ${dateField('to', f.to)}</label>
       </div>
       <div class="field-row">
         <label>类型
@@ -183,6 +205,7 @@ function add(ctx) {
       data-action="append-note" data-value="${esc(w)}">${esc(w)}</button>`).join('');
 
   return `
+    <h1 class="form-title">记一笔</h1>
     <div class="add-card">
       <div class="segment">
         <button type="button" class="${type === 'expense' ? 'on' : ''}" data-action="set-type" data-value="expense">支出</button>
@@ -194,10 +217,18 @@ function add(ctx) {
           <span class="cny">¥</span>
           <input type="text" inputmode="decimal" data-field="amount" value="${esc(f.amount ?? '')}"
             placeholder="0.00" autocomplete="off" aria-label="金额">
+          <span class="calc-preview" data-calc-preview hidden></span>
         </div>
         <button type="button" class="repeat-btn" data-action="repeat-last" title="重复上一笔">
           <span class="repeat-ico">⟳</span><span>重复上一笔</span>
         </button>
+      </div>
+
+      <div class="calc-keys" aria-label="金额四则运算">
+        ${[['+', '＋'], ['-', '－'], ['*', '×'], ['/', '÷'], ['(', '('], [')', ')']].map(([v, label]) =>
+          `<button type="button" data-action="calc-key" data-value="${esc(v)}">${esc(label)}</button>`).join('')}
+        <button type="button" class="calc-eq" data-action="calc-equals">＝</button>
+        <span class="calc-hint">可直接输入算式，如 12+3×2</span>
       </div>
 
       <div class="sec-label">分类</div>
@@ -211,7 +242,7 @@ function add(ctx) {
             ${work.length ? `<optgroup label="工作">${work.map(opt).join('')}</optgroup>` : ''}
           </select>
         </label>
-        <label>日期 <input type="date" data-field="date" value="${esc(f.date || localDate())}"></label>
+        <label>日期 ${dateField('date', f.date || localDate())}</label>
       </div>
 
       <div class="sec-label">备注</div>
@@ -425,7 +456,7 @@ function ruleSection(ctx) {
         ${cycleFields()}
       </div>
       <div class="field-row">
-        <label>起始日 <input type="date" data-field="anchorDate" value="${esc(f.anchorDate || localDate())}"></label>
+        <label>起始日 ${dateField('anchorDate', f.anchorDate || localDate())}</label>
         <label>结束 <select data-field="endType">
           <option value="never" ${f.endType === 'never' ? 'selected' : ''}>永不</option>
           <option value="untilDate" ${f.endType === 'untilDate' ? 'selected' : ''}>到指定日期</option>
@@ -433,7 +464,7 @@ function ruleSection(ctx) {
         </select></label>
       </div>
       ${f.endType === END_TYPE.untilDate
-        ? `<div class="field-row"><label>结束日期 <input type="date" data-field="untilDate" value="${esc(f.untilDate || '')}"></label></div>` : ''}
+        ? `<div class="field-row"><label>结束日期 ${dateField('untilDate', f.untilDate)}</label></div>` : ''}
       ${f.endType === END_TYPE.count
         ? `<div class="field-row"><label>共几次 <input type="number" min="1" data-field="totalCount" value="${esc(f.totalCount ?? 12)}"></label></div>` : ''}
       <div class="field-row">
@@ -545,7 +576,12 @@ export function readFields(root, selector = '[data-field]') {
   return out;
 }
 
-/** 导出给 app.js 用的金额解析（带错误提示） */
+/**
+ * 导出给 app.js 用的金额解析。
+ * 纯金额串保持原来的严格校验（最多两位小数）；含 + - × ÷ 括号时先求值再转「分」。
+ */
 export function parseAmount(yuan) {
-  return toMinor(String(yuan).trim());
+  const s = String(yuan).trim();
+  if (isPlainAmount(s)) return toMinor(s);
+  return toMinor(evalAmountExpression(s));
 }
