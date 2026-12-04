@@ -1,7 +1,10 @@
 /**
  * Repository 契约：UI 只跟这一层打交道，不直接碰存储适配器。
  */
-import { makeTransaction, makeAccount, makeCategory, makeId, nowIso, localDate } from './models.js';
+import {
+  makeTransaction, makeAccount, makeCategory, makeId, nowIso, localDate,
+  categoryFilterKey
+} from './models.js';
 import { summarize, monthRange } from './statistics.js';
 import {
   buildSnapshot, serializeSnapshot, parseSnapshot,
@@ -112,15 +115,19 @@ export class LedgerRepository {
     const state = await this.adapter.dumpAll();
     const kw = String(query.keyword || '').trim().toLowerCase();
     const catName = new Map(state.categories.map((c) => [c.id, c.name.toLowerCase()]));
+    // ★ v1.5.1：用「筛选键」而不是裸 categoryId —— 没选分类 / 分类被删的流水
+    //   统一归到 UNCATEGORIZED_ID，筛选面板里才有办法把它们单独选出来。
+    const validCatIds = new Set(state.categories.map((c) => c.id));
     const rows = await this.adapter.listTransactions({
       ...query, keyword: '', categoryIds: []
     });
     const catFilter = new Set(query.categoryIds || []);
     return rows.filter((t) => {
-      if (catFilter.size && !catFilter.has(t.categoryId)) return false;
+      if (catFilter.size && !catFilter.has(categoryFilterKey(t, validCatIds))) return false;
       if (!kw) return true;
       const note = String(t.note || '').toLowerCase();
-      const name = catName.get(t.categoryId) || '';
+      // 列表里这类流水显示「未分类」，所以搜「未分类」也应该能命中
+      const name = catName.get(t.categoryId) || '未分类';
       return note.includes(kw) || (name && (name.includes(kw) || kw.includes(name)));
     });
   }

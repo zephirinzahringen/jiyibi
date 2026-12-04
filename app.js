@@ -16,7 +16,7 @@ import { previewExpression } from './core/amount-expr.js';
 import { END_TYPE } from './core/recurring.js';
 
 /** 🔧 每次改代码发布新版本时把这里 +1，设置页能一眼确认手机上跑的是不是新版 */
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 
 const isStandalone =
   navigator.standalone === true ||

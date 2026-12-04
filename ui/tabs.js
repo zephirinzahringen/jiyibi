@@ -6,7 +6,8 @@
 import { esc, money, signedMoney, dateLabel, periodRange, scopeLabel, typeLabel, ruleLabel, CYCLE_LABEL, toYuanInput } from './format.js';
 import { donutChart, trendChart } from './charts.js';
 import {
-  SCOPE, TX_TYPE, ACCOUNT_TYPES, emojiForCategory, localDate, toMinor
+  SCOPE, TX_TYPE, ACCOUNT_TYPES, emojiForCategory, localDate, toMinor,
+  UNCATEGORIZED_ID, categoryFilterKey
 } from '../core/models.js';
 import { CYCLE, END_TYPE } from '../core/recurring.js';
 import { evalAmountExpression, isPlainAmount } from '../core/amount-expr.js';
@@ -113,10 +114,23 @@ function filterPanel(ctx) {
     const t = (a.type === b.type) ? 0 : (a.type === 'expense' ? -1 : 1);
     return t || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
   });
+  const selectedCats = f.categoryIds || [];
   const catChips = sortedCats.map((c) => {
-    const on = f.categoryIds.includes(c.id);
+    const on = selectedCats.includes(c.id);
     return `<button type="button" class="chip ${on ? 'on' : ''}" data-action="toggle-cat-filter" data-id="${esc(c.id)}">${esc(c.emoji || emojiForCategory(c.name))} ${esc(c.name)}</button>`;
   }).join('');
+  // ★ v1.5.1：列表里显示「未分类」的流水（没选分类，或分类被删）此前没有对应 chip，
+  //   面板里根本点不到，自然筛不出来。这里补一个虚拟选项，排在真实分类最后。
+  //   显示条件用**全量流水**判断，不受当前筛选影响；已经选中时也强制保留，
+  //   否则用户改完分类后 chip 消失、却仍带着筛选条件，会陷入「空列表且没法取消」。
+  const validCatIds = new Set(state.categories.map((c) => c.id));
+  const hasUncategorized = (state.transactions || []).some(
+    (t) => !t.deletedAt && categoryFilterKey(t, validCatIds) === UNCATEGORIZED_ID
+  );
+  const uncatOn = selectedCats.includes(UNCATEGORIZED_ID);
+  const uncatChip = (hasUncategorized || uncatOn)
+    ? `<button type="button" class="chip uncat ${uncatOn ? 'on' : ''}" data-action="toggle-cat-filter" data-id="${esc(UNCATEGORIZED_ID)}" title="没选分类，或分类已被删除的流水">🏷️ 未分类</button>`
+    : '';
   return `
     <div class="filter-panel">
       <div class="field-row">
@@ -142,7 +156,7 @@ function filterPanel(ctx) {
         <label>最低金额（元） <input type="text" inputmode="decimal" data-field="minYuan" value="${esc(f.minYuan)}" placeholder="不限"></label>
         <label>最高金额（元） <input type="text" inputmode="decimal" data-field="maxYuan" value="${esc(f.maxYuan)}" placeholder="不限"></label>
       </div>
-      <div class="chips">${catChips}</div>
+      <div class="chips">${catChips}${uncatChip}</div>
       <div class="btn-row">
         <button type="button" class="ghost-btn" data-action="apply-filters">应用筛选</button>
         <button type="button" class="ghost-btn" data-action="clear-filters">清除</button>

@@ -263,6 +263,9 @@ input[type="checkbox"] { width: auto; min-height: 0; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, .03);
 }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 2px 8px var(--accent-soft); }
+/* ★ v1.5.1：「未分类」是虚拟筛选键，用虚线边框跟真实分类区分开 */
+.chip.uncat { border-style: dashed; color: var(--muted); }
+.chip.uncat.on { color: #fff; border-style: solid; }
 
 /* flex: 1 1 0 + min-width:0 是两列等宽的关键 */
 .field-row { display: flex; gap: 10px; margin: 10px 0; }

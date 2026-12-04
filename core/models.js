@@ -40,6 +40,21 @@ export function emojiForCategory(name) {
   return EMOJI_BY_NAME.get(String(name || '').trim()) || '🏷️';
 }
 
+/**
+ * ★ v1.5.1：「未分类」在筛选面板里的虚拟 id。
+ * 列表里显示「未分类」的流水分两种：没选分类（categoryId 为空），
+ * 或分类后来被删了（categoryId 指向不存在的分类）。两者都归到这个键下。
+ * 它只参与 UI 筛选，不写进流水、不进快照 / CSV。
+ */
+export const UNCATEGORIZED_ID = '__uncategorized__';
+
+/** 把一笔流水映射到筛选键；validCatIds 是当前存在的分类 id 集合 */
+export function categoryFilterKey(tx, validCatIds) {
+  if (!tx?.categoryId) return UNCATEGORIZED_ID;
+  if (validCatIds && !validCatIds.has(tx.categoryId)) return UNCATEGORIZED_ID;
+  return tx.categoryId;
+}
+
 /** 金额：字符串 → 整数「分」，全程不经过浮点乘法 */
 export function toMinor(input) {
   const s = String(input).trim().replace(/,/g, '');
