@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>记一笔</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f7f9" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="记一笔">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <link rel="icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="boot">正在启动…</div>
+  </div>
+
+  <!-- 首次引导：非独立模式时遮罩，只允许看说明，不允许写入 -->
+  <div id="guide" class="guide" hidden>
+    <div class="guide-card">
+      <div class="guide-icon">记</div>
+      <h1>先加到主屏幕</h1>
+      <p class="lead">这一步不能跳过：iPhone 上「Safari 里打开的网页」和「主屏幕图标打开的 App」用的是两份互不相通的本地存储。先在 Safari 里记账，加到主屏后会看不到。</p>
+      <ol>
+        <li>点 Safari 底部的 <b>分享</b> 按钮（方框向上箭头）</li>
+        <li>下滑选择 <b>添加到主屏幕</b></li>
+        <li>回到主屏幕，<b>点「记一笔」图标</b>打开</li>
+      </ol>
+      <p class="note">加好之后，日常记账、查账、导出全部离线可用，不需要网络、不需要账号、不需要每周续签名。</p>
+      <p class="note">数据只存在这台手机里，请养成定期导出 JSON 快照的习惯。</p>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "id": "com.jiyibi.personal",
+  "name": "记一笔",
+  "short_name": "记一笔",
+  "description": "个人本地记账 · 数据只存本机",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f7f9",
+  "theme_color": "#3b7cff",
+  "icons": [
+    { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
