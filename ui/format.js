@@ -9,10 +9,14 @@ export function esc(v) {
 
 export const money = (minor) => formatMinor(minor);
 
-/** 带正负号的展示，用于流水列表 */
+/**
+ * 带正负号的展示，用于流水列表。
+ * ★ v1.5.0：负数支出是「冲减」，等价于把钱加回余额，所以显示 +¥x 而不是 --¥x。
+ */
 export function signedMoney(tx) {
-  const s = money(tx.amountMinor);
-  return tx.type === 'income' ? `+${s}` : `-${s}`;
+  const a = tx.amountMinor;
+  if (tx.type === 'income') return `+${money(a)}`;
+  return a < 0 ? `+${money(-a)}` : `-${money(a)}`;
 }
 
 /** 整数分 → input 里的元字符串（不经过浮点乘法） */

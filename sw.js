@@ -3,13 +3,14 @@
  * 账本在 IndexedDB，由 IndexedDbAdapter 管理，与 Cache Storage 完全隔离。
  *
  * ⚠️ 维护规则：改动下面 SHELL 清单或任何被缓存的文件后，
- *    必须把 CACHE_NAME 的版本号 +1（v5 → v6 …），否则老缓存不会刷新。
+ *    必须把 CACHE_NAME 的版本号 +1（v6 → v7 …），否则老缓存不会刷新。
  *    同时把 app.js 里的 APP_VERSION +1，方便在设置页确认手机上的版本。
  *    见 docs/04-更新手机App-操作指南.md。
  *
  * v1.4.0 新增 core/amount-expr.js 与 ui/date-picker.js，两个都要进 SHELL。
+ * v1.5.0 为同名覆盖，SHELL 无增减，只 bump 缓存版本。
  */
-const CACHE_NAME = 'jiyibi-shell-v5';
+const CACHE_NAME = 'jiyibi-shell-v6';
 
 const SHELL = [
   './',

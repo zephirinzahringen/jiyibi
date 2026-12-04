@@ -9,10 +9,15 @@ const PALETTE = [
   '#8a7cf0', '#38b8c4', '#e46fa8', '#9aa0ad'
 ];
 
-/** 分类占比环形图：top 6 + 其他 */
+/** 分类占比环形图：top 6 + 其他
+ * ★ v1.5.0：存在负数支出（冲减）时，净支出合计会小于正分类之和。
+ *   分母改用「正分类之和」，扇区加起来才正好一圈，不会出现占比 >100%；
+ *   圆心仍显示净支出合计（含冲减），口径不变。负分类不画进环，但在明细里保留。
+ */
 export function donutChart(byCategory, totalMinor) {
   const items = (byCategory || []).filter((x) => x.amountMinor > 0);
-  if (!items.length || totalMinor <= 0) {
+  const denom = items.reduce((s, x) => s + x.amountMinor, 0);
+  if (!items.length || denom <= 0) {
     return `<div class="chart-empty">本期没有支出记录</div>`;
   }
   const top = items.slice(0, 6);
@@ -22,7 +27,7 @@ export function donutChart(byCategory, totalMinor) {
   const R = 52, C = 2 * Math.PI * R;
   let acc = 0;
   const rings = top.map((item, i) => {
-    const len = (item.amountMinor / totalMinor) * C;
+    const len = (item.amountMinor / denom) * C;
     const seg = `<circle cx="70" cy="70" r="${R}" fill="none"
       stroke="${PALETTE[i % PALETTE.length]}" stroke-width="20"
       stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}"
@@ -37,7 +42,7 @@ export function donutChart(byCategory, totalMinor) {
       <span class="dot" style="background:${PALETTE[i % PALETTE.length]}"></span>
       <span class="legend-name">${esc(item.name)}</span>
       <span class="legend-val">${money(item.amountMinor)}</span>
-      <span class="legend-pct">${((item.amountMinor / totalMinor) * 100).toFixed(1)}%</span>
+      <span class="legend-pct">${((item.amountMinor / denom) * 100).toFixed(1)}%</span>
     </div>`).join('');
 
   return `
@@ -61,7 +66,8 @@ export function trendChart(trend) {
   const W = 320, H = 150, PAD_L = 8, PAD_R = 8, PAD_T = 14, PAD_B = 24;
   const max = Math.max(1, ...pts.map((p) => Math.max(p.incomeMinor, p.expenseMinor)));
   const x = (i) => PAD_L + (i / (pts.length - 1)) * (W - PAD_L - PAD_R);
-  const y = (v) => H - PAD_B - (v / max) * (H - PAD_T - PAD_B);
+  // ★ v1.5.0：某天净支出可能为负（冲减大于支出），clamp 到基线避免折线画出画布
+  const y = (v) => H - PAD_B - (Math.max(0, v) / max) * (H - PAD_T - PAD_B);
   const path = (key) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
   const grid = [0.25, 0.5, 0.75, 1].map((r) => {
     const gy = H - PAD_B - r * (H - PAD_T - PAD_B);

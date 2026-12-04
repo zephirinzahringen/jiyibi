@@ -109,7 +109,10 @@ export function makeCategory(patch = {}) {
 }
 
 /**
- * 流水。amountMinor 必须为正整数分（方向由 type 表达）。
+ * 流水。amountMinor 为整数分，方向由 type 表达。
+ * ★ v1.5.0：支出允许**负数**，语义是「冲减支出」（退款 / 报销 / 记错后对冲），
+ *   统计里直接累加负值、余额里按 -amountMinor 变成正数，无需新增流水类型。
+ *   收入仍必须为正；0 一律拒绝（没有意义）。
  * deletedAt 非空 = 软删除；excludeFromStats = 账户间搬钱的对冲标记。
  * v1.2.0 起「记一笔」页不再暴露 excludeFromStats 开关，字段保留以兼容旧数据。
  */
@@ -130,14 +133,17 @@ export function makeTransaction(patch = {}) {
     deletedAt: null,
     ...patch
   };
-  if (!Number.isSafeInteger(tx.amountMinor) || tx.amountMinor <= 0) {
-    throw new Error('amountMinor 必须是正整数（单位：分）');
-  }
-  if (!tx.accountId) throw new Error('accountId 必填');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)) throw new Error('date 必须是 YYYY-MM-DD');
   if (![TX_TYPE.expense, TX_TYPE.income].includes(tx.type)) {
     throw new Error('type 只能是 expense / income');
   }
+  if (!Number.isSafeInteger(tx.amountMinor) || tx.amountMinor === 0) {
+    throw new Error('amountMinor 必须是非零整数（单位：分）');
+  }
+  if (tx.type === TX_TYPE.income && tx.amountMinor < 0) {
+    throw new Error('收入金额不能为负；冲减请记成负数支出');
+  }
+  if (!tx.accountId) throw new Error('accountId 必填');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)) throw new Error('date 必须是 YYYY-MM-DD');
   return tx;
 }
 

@@ -137,7 +137,9 @@ export function evalAmountExpression(raw) {
   if (!Number.isFinite(value)) throw new Error('金额表达式结果无效');
   const cents = Math.round(value * 100);
   if (!Number.isSafeInteger(cents)) throw new Error('金额超出安全整数范围');
-  if (cents <= 0) throw new Error('金额必须大于 0');
+  // ★ v1.5.0：允许负数结果（支出冲减），只拒绝 0。
+  // 收入不能为负由 makeTransaction() 按 type 兜底，本层只管算式求值。
+  if (cents === 0) throw new Error('金额不能为 0');
   return (cents / 100).toFixed(2);
 }
 
@@ -149,7 +151,8 @@ export function previewExpression(raw) {
   if (!hasExpression(raw)) return null;
   try {
     const value = evalAmountExpression(raw);
-    return { text: `= ¥${value}`, value };
+    const text = value.startsWith('-') ? `= -¥${value.slice(1)}` : `= ¥${value}`;
+    return { text, value };
   } catch (err) {
     return { text: '= ?', error: err.message };
   }

@@ -86,7 +86,8 @@ export function renderTxList(ctx) {
     lastDate = t.date;
     const workTag = a?.scope === SCOPE.work ? `<span class="mini-tag">工作</span>` : '';
     const exTag = t.excludeFromStats ? `<span class="mini-tag">不计入</span>` : '';
-    const cls = t.type === TX_TYPE.income ? 'income' : 'expense';
+    // 负数支出 = 冲减，视觉上按「加回」处理，避免红色 +¥ 的别扭组合
+    const cls = (t.type === TX_TYPE.income || t.amountMinor < 0) ? 'income' : 'expense';
     return `${group}
       <button type="button" class="tx-row" data-action="edit-tx" data-id="${esc(t.id)}">
         ${catBadge(c)}
@@ -309,7 +310,7 @@ function stats(ctx) {
     <div class="card">
       <h2>分类占比 · ${typeCn}</h2>
       ${donutChart(catRows, catTotal)}
-      <p class="hint">只统计「${typeCn}」流水的分类，合计 ${money(catTotal)}。</p>
+      <p class="hint">只统计「${typeCn}」流水的分类，合计 ${money(catTotal)}${isIncome ? '' : '（净额，负数支出会冲减）'}。</p>
     </div>
     <div class="card"><h2>收支趋势</h2>${trendChart(summary.trend)}
       <p class="hint">红线为支出、绿线为收入，两条线独立绘制。</p>

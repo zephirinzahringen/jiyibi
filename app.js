@@ -16,7 +16,7 @@ import { previewExpression } from './core/amount-expr.js';
 import { END_TYPE } from './core/recurring.js';
 
 /** 🔧 每次改代码发布新版本时把这里 +1，设置页能一眼确认手机上跑的是不是新版 */
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 
 const isStandalone =
   navigator.standalone === true ||
@@ -369,11 +369,17 @@ async function onAction(action, btn) {
         restoreAmountFocus(input, p.value.length);
         break;
       }
-      /** 常用备注词：点一次加进去，再点一次去掉；保持备注框焦点，键盘不收起 */
+      /**
+       * 常用备注词：点一次加进去，再点一次去掉。
+       * ★ v1.5.0：只有在点之前**备注框本来就处于编辑态**（键盘已展开）时才把焦点放回去，
+       *   这样能接着打字；若键盘本来没开，点词只改内容，**绝不主动 focus 唤起键盘**。
+       *   activeElement 是浏览器里判断「是否正在键入」最可靠的信号。
+       */
       case 'append-note': {
         const word = String(value || '').trim();
         const input = page.querySelector('input[data-field="note"]');
         if (!word || !input) break;
+        const wasTypingNote = document.activeElement === input;
         const parts = String(input.value).split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean);
         const next = parts.includes(word)
           ? parts.filter((p) => p !== word).join(' ')
@@ -384,9 +390,13 @@ async function onAction(action, btn) {
         page.querySelectorAll('[data-action="append-note"]').forEach((b) => {
           b.classList.toggle('on', set.has(b.dataset.value));
         });
-        // 焦点抢回备注框、光标放到末尾 —— 可以继续接着打字
-        input.focus({ preventScroll: true });
-        try { input.setSelectionRange(next.length, next.length); } catch { /* 某些输入类型不支持 */ }
+        if (wasTypingNote) {
+          // 已经聚焦：focus() 幂等，键盘不会收起也不会重新弹出，光标移到末尾继续键入
+          input.focus({ preventScroll: true });
+          try { input.setSelectionRange(next.length, next.length); } catch { /* 某些输入类型不支持 */ }
+        }
+        // wasTypingNote=false 时什么都不做：keepInputFocus 已在 mousedown 阻止按钮抢焦点，
+        // 焦点维持原样（body 或别的输入框），键盘保持原来的收起状态。
         break;
       }
       case 'save-tx': {
@@ -395,6 +405,12 @@ async function onAction(action, btn) {
         let amountMinor;
         try { amountMinor = parseAmount(f.amount); }
         catch (err) { toast(err.message); break; }
+        if (amountMinor === 0) { toast('金额不能为 0'); break; }
+        // ★ v1.5.0：支出允许负数（冲减），收入不允许；数据层 makeTransaction 也有同样的硬校验
+        if (f.type === TX_TYPE.income && amountMinor < 0) {
+          toast('收入不能为负；冲减请记成负数支出');
+          break;
+        }
         if (!f.accountId) { toast('请选择账户'); break; }
         const patch = {
           type: f.type, amountMinor, accountId: f.accountId,
@@ -406,7 +422,7 @@ async function onAction(action, btn) {
           toast('已保存修改');
         } else {
           await repo.addTransaction(patch);
-          toast(`已记 ${money(amountMinor)}`);
+          toast(amountMinor < 0 ? `已记 冲减 ${money(-amountMinor)}` : `已记 ${money(amountMinor)}`);
         }
         // ★ 只重置表单，不清空首页的搜索词与筛选条件
         resetForm(); ui.tab = 'home';
@@ -549,6 +565,11 @@ async function onAction(action, btn) {
         let amountMinor;
         try { amountMinor = parseAmount(f.amount); }
         catch (err) { toast(err.message); break; }
+        if (amountMinor === 0) { toast('金额不能为 0'); break; }
+        if (f.type === TX_TYPE.income && amountMinor < 0) {
+          toast('收入不能为负；冲减请记成负数支出');
+          break;
+        }
         if (!f.accountId) { toast('请选择账户'); break; }
         const patch = {
           type: f.type, amountMinor, accountId: f.accountId,
